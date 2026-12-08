@@ -104,19 +104,6 @@ module Network
     return get_elements(network, LibPowsybl.BOUNDARY_LINE_GENERATION, all_attributes, attributes)
   end
 
-  # Deprecated: dangling lines are now called boundary lines. Kept as an alias for backward
-  # compatibility; use get_boundary_lines instead.
-  function get_dangling_lines(network::NetworkHandle, all_attributes::Bool = false, attributes::Vector{String} = Vector{String}())
-    Base.depwarn("get_dangling_lines is deprecated, use get_boundary_lines instead.", :get_dangling_lines)
-    return get_boundary_lines(network, all_attributes, attributes)
-  end
-
-  function get_dangling_lines_generation(network::NetworkHandle, all_attributes::Bool = false, attributes::Vector{String} = Vector{String}())
-    Base.depwarn("get_dangling_lines_generation is deprecated, use get_boundary_lines_generation instead.",
-                 :get_dangling_lines_generation)
-    return get_boundary_lines_generation(network, all_attributes, attributes)
-  end
-
   function get_tie_lines(network::NetworkHandle, all_attributes::Bool = false, attributes::Vector{String} = Vector{String}())
     return get_elements(network, LibPowsybl.TIE_LINE, all_attributes, attributes)
   end
@@ -874,23 +861,6 @@ module Network
 
   add_aliases(network::NetworkHandle; kwargs...) = create_elements(network, LibPowsybl.ALIAS; kwargs...)
   add_aliases(network::NetworkHandle, df::DataFrame; kwargs...) = create_elements(network, LibPowsybl.ALIAS, df; kwargs...)
-
-  # Kept as aliases for backward compatibility; use the boundary line versions instead.
-  function create_dangling_lines(network::NetworkHandle; generation = nothing, kwargs...)
-    Base.depwarn("create_dangling_lines is deprecated, use create_boundary_lines instead.", :create_dangling_lines)
-    return create_boundary_lines(network; generation = generation, kwargs...)
-  end
-
-  function update_dangling_lines(network::NetworkHandle; kwargs...)
-    Base.depwarn("update_dangling_lines is deprecated, use update_boundary_lines instead.", :update_dangling_lines)
-    return update_boundary_lines(network; kwargs...)
-  end
-
-  function update_dangling_lines_generation(network::NetworkHandle; kwargs...)
-    Base.depwarn("update_dangling_lines_generation is deprecated, use update_boundary_lines_generation instead.",
-                 :update_dangling_lines_generation)
-    return update_boundary_lines_generation(network; kwargs...)
-  end
 
   # Extension creation, update and removal
   """
