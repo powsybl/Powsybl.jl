@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "jlcxx/jlcxx.hpp"
+#include "jlcxx/stl.hpp"
 #include "powsybl-cpp.h"
 #include "element_dataframe_jl.h"
 
@@ -445,78 +446,31 @@ JLCXX_MODULE define_module_powsybl(jlcxx::Module& mod)
             pypowsybl::updateNetworkElementsWithSeries(network, &df, type, perUnit, nominalApparentPower);
     }, "Update network elements of a given type from a dataframe builder");
 
-  // Dataframe schema metadata (parallel arrays: names, types, index flags).
+  // Dataframe schema metadata, mirroring pypowsybl's SeriesMetadata binding: each schema is
+  // fetched from Java in a single call and the fields are then read from the C++ objects.
   // Types follow the series type codes: 0 = string, 1 = double, 2 = int, 3 = boolean.
-  mod.method("get_element_metadata_names", [] (element_type type) {
-            std::vector<std::string> result;
-            for (const auto& m : pypowsybl::getNetworkDataframeMetadata(type)) { result.push_back(m.name()); }
-            return result;
-    }, "Get the series names of the update/read dataframe of an element type");
+  mod.add_type<pypowsybl::SeriesMetadata>("SeriesMetadata")
+        .method("name", [] (const pypowsybl::SeriesMetadata& m) { return m.name(); })
+        .method("type", &pypowsybl::SeriesMetadata::type)
+        .method("is_index", &pypowsybl::SeriesMetadata::isIndex)
+        .method("is_modifiable", &pypowsybl::SeriesMetadata::isModifiable)
+        .method("is_default", &pypowsybl::SeriesMetadata::isDefault);
 
-  mod.method("get_element_metadata_types", [] (element_type type) {
-            std::vector<int> result;
-            for (const auto& m : pypowsybl::getNetworkDataframeMetadata(type)) { result.push_back(m.type()); }
-            return result;
-    }, "Get the series types of the update/read dataframe of an element type");
+  mod.method("get_network_elements_dataframe_metadata", [] (element_type type) {
+            return pypowsybl::getNetworkDataframeMetadata(type);
+    }, "Get the update/read dataframe metadata of an element type");
 
-  mod.method("get_element_metadata_indices", [] (element_type type) {
-            std::vector<int> result;
-            for (const auto& m : pypowsybl::getNetworkDataframeMetadata(type)) { result.push_back(m.isIndex() ? 1 : 0); }
-            return result;
-    }, "Get the index flags of the update/read dataframe of an element type");
+  mod.method("get_network_elements_creation_dataframes_metadata", [] (element_type type) {
+            return pypowsybl::getNetworkElementCreationDataframesMetadata(type);
+    }, "Get the creation dataframes metadata of an element type, one entry per dataframe");
 
-  mod.method("get_element_creation_metadata_names", [] (element_type type) {
-            std::vector<std::string> result;
-            auto metadata = pypowsybl::getNetworkElementCreationDataframesMetadata(type);
-            if (!metadata.empty()) { for (const auto& m : metadata[0]) { result.push_back(m.name()); } }
-            return result;
-    }, "Get the series names of the creation dataframe of an element type");
+  mod.method("get_network_extensions_dataframe_metadata", [] (std::string name, std::string tableName) {
+            return pypowsybl::getNetworkExtensionsDataframeMetadata(name, tableName);
+    }, "Get the update dataframe metadata of an extension table");
 
-  mod.method("get_element_creation_metadata_types", [] (element_type type) {
-            std::vector<int> result;
-            auto metadata = pypowsybl::getNetworkElementCreationDataframesMetadata(type);
-            if (!metadata.empty()) { for (const auto& m : metadata[0]) { result.push_back(m.type()); } }
-            return result;
-    }, "Get the series types of the creation dataframe of an element type");
-
-  mod.method("get_element_creation_metadata_indices", [] (element_type type) {
-            std::vector<int> result;
-            auto metadata = pypowsybl::getNetworkElementCreationDataframesMetadata(type);
-            if (!metadata.empty()) { for (const auto& m : metadata[0]) { result.push_back(m.isIndex() ? 1 : 0); } }
-            return result;
-    }, "Get the index flags of the creation dataframe of an element type");
-
-  mod.method("get_element_creation_dataframes_count", [] (element_type type) {
-            return (int) pypowsybl::getNetworkElementCreationDataframesMetadata(type).size();
-    }, "Get the number of dataframes needed to create an element type");
-
-  mod.method("get_element_creation_metadata_names_at", [] (element_type type, int dataframeIndex) {
-            std::vector<std::string> result;
-            auto metadata = pypowsybl::getNetworkElementCreationDataframesMetadata(type);
-            if (dataframeIndex >= 0 && dataframeIndex < (int) metadata.size()) {
-                for (const auto& m : metadata[dataframeIndex]) { result.push_back(m.name()); }
-            }
-            return result;
-    }, "Get the series names of the i-th creation dataframe of an element type");
-
-  mod.method("get_element_creation_metadata_types_at", [] (element_type type, int dataframeIndex) {
-            std::vector<int> result;
-            auto metadata = pypowsybl::getNetworkElementCreationDataframesMetadata(type);
-            if (dataframeIndex >= 0 && dataframeIndex < (int) metadata.size()) {
-                for (const auto& m : metadata[dataframeIndex]) { result.push_back(m.type()); }
-            }
-            return result;
-    }, "Get the series types of the i-th creation dataframe of an element type");
-
-  mod.method("get_element_creation_metadata_indices_at", [] (element_type type, int dataframeIndex) {
-            std::vector<int> result;
-            auto metadata = pypowsybl::getNetworkElementCreationDataframesMetadata(type);
-            if (dataframeIndex >= 0 && dataframeIndex < (int) metadata.size()) {
-                for (const auto& m : metadata[dataframeIndex]) { result.push_back(m.isIndex() ? 1 : 0); }
-            }
-            return result;
-    }, "Get the index flags of the i-th creation dataframe of an element type");
-
+  mod.method("get_network_extensions_creation_dataframes_metadata", [] (std::string name) {
+            return pypowsybl::getNetworkExtensionsCreationDataframesMetadata(name);
+    }, "Get the creation dataframes metadata of an extension, one entry per dataframe");
 
   // Extension creation / update / removal (reuses the ElementDataframe builder)
   mod.method("create_extensions", [] (pypowsybl::JavaHandle network, ElementDataframe& builder, std::string name) {
@@ -540,74 +494,4 @@ JLCXX_MODULE define_module_powsybl(jlcxx::Module& mod)
             return pypowsybl::getExtensionsInformation();
     }, "Get a dataframe describing all the available extensions");
 
-  mod.method("get_extension_creation_metadata_names", [] (std::string name) {
-            std::vector<std::string> result;
-            auto metadata = pypowsybl::getNetworkExtensionsCreationDataframesMetadata(name);
-            if (!metadata.empty()) { for (const auto& m : metadata[0]) { result.push_back(m.name()); } }
-            return result;
-    }, "Get the series names of the creation dataframe of an extension");
-
-  mod.method("get_extension_creation_metadata_types", [] (std::string name) {
-            std::vector<int> result;
-            auto metadata = pypowsybl::getNetworkExtensionsCreationDataframesMetadata(name);
-            if (!metadata.empty()) { for (const auto& m : metadata[0]) { result.push_back(m.type()); } }
-            return result;
-    }, "Get the series types of the creation dataframe of an extension");
-
-  mod.method("get_extension_creation_metadata_indices", [] (std::string name) {
-            std::vector<int> result;
-            auto metadata = pypowsybl::getNetworkExtensionsCreationDataframesMetadata(name);
-            if (!metadata.empty()) { for (const auto& m : metadata[0]) { result.push_back(m.isIndex() ? 1 : 0); } }
-            return result;
-    }, "Get the index flags of the creation dataframe of an extension");
-
-  // Per-dataframe creation metadata, for the extensions that need several dataframes.
-  mod.method("get_extension_creation_dataframes_count", [] (std::string name) {
-            return (int) pypowsybl::getNetworkExtensionsCreationDataframesMetadata(name).size();
-    }, "Get the number of dataframes needed to create an extension");
-
-  mod.method("get_extension_creation_metadata_names_at", [] (std::string name, int dataframeIndex) {
-            std::vector<std::string> result;
-            auto metadata = pypowsybl::getNetworkExtensionsCreationDataframesMetadata(name);
-            if (dataframeIndex >= 0 && dataframeIndex < (int) metadata.size()) {
-                for (const auto& m : metadata[dataframeIndex]) { result.push_back(m.name()); }
-            }
-            return result;
-    }, "Get the series names of the i-th creation dataframe of an extension");
-
-  mod.method("get_extension_creation_metadata_types_at", [] (std::string name, int dataframeIndex) {
-            std::vector<int> result;
-            auto metadata = pypowsybl::getNetworkExtensionsCreationDataframesMetadata(name);
-            if (dataframeIndex >= 0 && dataframeIndex < (int) metadata.size()) {
-                for (const auto& m : metadata[dataframeIndex]) { result.push_back(m.type()); }
-            }
-            return result;
-    }, "Get the series types of the i-th creation dataframe of an extension");
-
-  mod.method("get_extension_creation_metadata_indices_at", [] (std::string name, int dataframeIndex) {
-            std::vector<int> result;
-            auto metadata = pypowsybl::getNetworkExtensionsCreationDataframesMetadata(name);
-            if (dataframeIndex >= 0 && dataframeIndex < (int) metadata.size()) {
-                for (const auto& m : metadata[dataframeIndex]) { result.push_back(m.isIndex() ? 1 : 0); }
-            }
-            return result;
-    }, "Get the index flags of the i-th creation dataframe of an extension");
-
-  mod.method("get_extension_metadata_names", [] (std::string name, std::string tableName) {
-            std::vector<std::string> result;
-            for (const auto& m : pypowsybl::getNetworkExtensionsDataframeMetadata(name, tableName)) { result.push_back(m.name()); }
-            return result;
-    }, "Get the series names of the update dataframe of an extension");
-
-  mod.method("get_extension_metadata_types", [] (std::string name, std::string tableName) {
-            std::vector<int> result;
-            for (const auto& m : pypowsybl::getNetworkExtensionsDataframeMetadata(name, tableName)) { result.push_back(m.type()); }
-            return result;
-    }, "Get the series types of the update dataframe of an extension");
-
-  mod.method("get_extension_metadata_indices", [] (std::string name, std::string tableName) {
-            std::vector<int> result;
-            for (const auto& m : pypowsybl::getNetworkExtensionsDataframeMetadata(name, tableName)) { result.push_back(m.isIndex() ? 1 : 0); }
-            return result;
-    }, "Get the index flags of the update dataframe of an extension");
 }

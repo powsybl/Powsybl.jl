@@ -362,15 +362,17 @@ module Network
     end
   end
 
-  function _fill_builder!(builder, kwargs, meta_names, meta_types, meta_indices)
+  # `metadata` is the schema of one dataframe: a collection of `LibPowsybl.SeriesMetadata`,
+  # as returned (in a single call) by the `get_network_*_metadata` functions.
+  function _fill_builder!(builder, kwargs, metadata)
     type_by_name = Dict{String, Int}()
     ordered_names = String[]
     index_names = Set{String}()
-    for (name, type_code, is_index) in zip(meta_names, meta_types, meta_indices)
-      column_name = String(name)
-      type_by_name[column_name] = Int(type_code)
+    for series in metadata
+      column_name = String(LibPowsybl.name(series))
+      type_by_name[column_name] = Int(LibPowsybl.type(series))
       push!(ordered_names, column_name)
-      if Int(is_index) != 0
+      if LibPowsybl.is_index(series)
         push!(index_names, column_name)
       end
     end
@@ -431,6 +433,21 @@ module Network
   end
 
   _column_length(value) = value isa AbstractVector ? length(value) : 1
+
+  # Fill one builder dataframe per entry of a creation schema (`frames_metadata`, one
+  # collection of `SeriesMetadata` per dataframe), taking the columns from `column_sets`.
+  # Missing trailing column sets are sent as empty dataframes. When the schema is
+  # unavailable, a single dataframe is still built so the provided columns are sent
+  # rather than silently dropped.
+  function _fill_dataframes!(builder, frames_metadata, column_sets)
+    frames = isempty(frames_metadata) ? [()] : frames_metadata
+    for (i, metadata) in enumerate(frames)
+      columns = i <= length(column_sets) ? column_sets[i] : (;)
+      _fill_builder!(builder, _column_pairs(columns), metadata)
+      LibPowsybl.finish_dataframe(builder)
+    end
+    return builder
+  end
 
   function _add_empty_index!(builder, index_names, type_by_name)
     for name in index_names
@@ -515,10 +532,7 @@ module Network
   """
   function update_elements(network::NetworkHandle, element_type::LibPowsybl.ElementType; kwargs...)
     builder = LibPowsybl.ElementDataframe()
-    _fill_builder!(builder, kwargs,
-                   LibPowsybl.get_element_metadata_names(element_type),
-                   LibPowsybl.get_element_metadata_types(element_type),
-                   LibPowsybl.get_element_metadata_indices(element_type))
+    _fill_builder!(builder, kwargs, LibPowsybl.get_network_elements_dataframe_metadata(element_type))
     LibPowsybl.update_element(network.handle, builder, element_type, per_unit, nominal_apparent_power)
     return nothing
   end
@@ -686,17 +700,8 @@ module Network
   """
   function create_elements(network::NetworkHandle, element_type::LibPowsybl.ElementType, column_sets::AbstractVector)
     builder = LibPowsybl.ElementDataframe()
-    # Fall back to a single dataframe when the schema is unavailable, so the provided
-    # columns are still sent rather than silently dropped.
-    dataframe_count = max(Int(LibPowsybl.get_element_creation_dataframes_count(element_type)), 1)
-    for i in 0:(dataframe_count - 1)
-      columns = (i + 1) <= length(column_sets) ? column_sets[i + 1] : (;)
-      _fill_builder!(builder, _column_pairs(columns),
-                     LibPowsybl.get_element_creation_metadata_names_at(element_type, i),
-                     LibPowsybl.get_element_creation_metadata_types_at(element_type, i),
-                     LibPowsybl.get_element_creation_metadata_indices_at(element_type, i))
-      LibPowsybl.finish_dataframe(builder)
-    end
+    _fill_dataframes!(builder, LibPowsybl.get_network_elements_creation_dataframes_metadata(element_type),
+                      column_sets)
     LibPowsybl.create_element(network.handle, builder, element_type)
     return nothing
   end
@@ -899,15 +904,8 @@ module Network
   """
   function create_extensions(network::NetworkHandle, extension_name::String, column_sets::AbstractVector)
     builder = LibPowsybl.ElementDataframe()
-    dataframe_count = max(Int(LibPowsybl.get_extension_creation_dataframes_count(extension_name)), 1)
-    for i in 0:(dataframe_count - 1)
-      columns = (i + 1) <= length(column_sets) ? column_sets[i + 1] : (;)
-      _fill_builder!(builder, _column_pairs(columns),
-                     LibPowsybl.get_extension_creation_metadata_names_at(extension_name, i),
-                     LibPowsybl.get_extension_creation_metadata_types_at(extension_name, i),
-                     LibPowsybl.get_extension_creation_metadata_indices_at(extension_name, i))
-      LibPowsybl.finish_dataframe(builder)
-    end
+    _fill_dataframes!(builder, LibPowsybl.get_network_extensions_creation_dataframes_metadata(extension_name),
+                      column_sets)
     LibPowsybl.create_extensions(network.handle, builder, extension_name)
     return nothing
   end
@@ -938,9 +936,7 @@ module Network
   function update_extensions(network::NetworkHandle, extension_name::String; table_name::String = "", kwargs...)
     builder = LibPowsybl.ElementDataframe()
     _fill_builder!(builder, kwargs,
-                   LibPowsybl.get_extension_metadata_names(extension_name, table_name),
-                   LibPowsybl.get_extension_metadata_types(extension_name, table_name),
-                   LibPowsybl.get_extension_metadata_indices(extension_name, table_name))
+                   LibPowsybl.get_network_extensions_dataframe_metadata(extension_name, table_name))
     LibPowsybl.update_extension(network.handle, builder, extension_name, table_name)
     return nothing
   end
