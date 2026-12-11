@@ -362,9 +362,26 @@ module Network
     end
   end
 
-  # `metadata` is the schema of one dataframe: a collection of `LibPowsybl.SeriesMetadata`,
-  # as returned (in a single call) by the `get_network_*_metadata` functions.
-  function _fill_builder!(builder, kwargs, metadata)
+  # Columns gathered on the Julia side, already converted to the C type of their series,
+  # then handed to C++ in a single `create_dataframe` call.
+  struct _Columns
+    values::Vector{Any}
+    names::Vector{String}
+    types::Vector{Cint}
+    is_index::Vector{Cint}
+  end
+  _Columns() = _Columns(Any[], String[], Cint[], Cint[])
+
+  function _to_c_dataframe(columns::_Columns)
+    return LibPowsybl.create_dataframe(columns.values, StdVector{StdString}(columns.names),
+                                       StdVector{Cint}(columns.types), StdVector{Cint}(columns.is_index))
+  end
+
+  # Build the C dataframe for one schema (`metadata`, a collection of
+  # `LibPowsybl.SeriesMetadata` as returned by the `get_network_*_metadata` functions) from
+  # the user's columns, like pypowsybl's `_create_c_dataframe`.
+  function _create_c_dataframe(kwargs, metadata)
+    columns = _Columns()
     type_by_name = Dict{String, Int}()
     ordered_names = String[]
     index_names = Set{String}()
@@ -388,7 +405,7 @@ module Network
     provided = [entry for entry in supplied if entry.second !== nothing]
 
     if isempty(supplied)
-      return _add_empty_index!(builder, index_names, type_by_name)
+      return _to_c_dataframe(_add_empty_index!(columns, index_names, type_by_name))
     end
 
     provided_names = Set(String(key) for (key, _) in provided)
@@ -411,7 +428,7 @@ module Network
     end
 
     if isempty(provided)
-      return _add_empty_index!(builder, index_names, type_by_name)
+      return _to_c_dataframe(_add_empty_index!(columns, index_names, type_by_name))
     end
 
     row_count = _column_length(first(provided).second)
@@ -427,46 +444,50 @@ module Network
       column_name = String(key)
       column = value isa AbstractVector ? collect(value) : [value]
       type_code = get(type_by_name, column_name, _infer_series_type(column))
-      _add_series!(builder, column_name, column_name in index_names, type_code, column)
+      _add_series!(columns, column_name, column_name in index_names, type_code, column)
     end
-    return builder
+    return _to_c_dataframe(columns)
   end
 
   _column_length(value) = value isa AbstractVector ? length(value) : 1
 
-  # Fill one builder dataframe per entry of a creation schema (`frames_metadata`, one
-  # collection of `SeriesMetadata` per dataframe), taking the columns from `column_sets`.
-  # Missing trailing column sets are sent as empty dataframes. When the schema is
-  # unavailable, a single dataframe is still built so the provided columns are sent
-  # rather than silently dropped.
-  function _fill_dataframes!(builder, frames_metadata, column_sets)
+  # One C dataframe per entry of a creation schema (`frames_metadata`, one collection of
+  # `SeriesMetadata` per dataframe), taking the columns from `column_sets`. Missing trailing
+  # column sets are sent as empty dataframes. When the schema is unavailable, a single
+  # dataframe is still built so the provided columns are sent rather than silently dropped.
+  function _create_c_dataframes(frames_metadata, column_sets)
     frames = isempty(frames_metadata) ? [()] : frames_metadata
-    for (i, metadata) in enumerate(frames)
-      columns = i <= length(column_sets) ? column_sets[i] : (;)
-      _fill_builder!(builder, _column_pairs(columns), metadata)
-      LibPowsybl.finish_dataframe(builder)
-    end
-    return builder
+    dataframes = [_create_c_dataframe(_column_pairs(i <= length(column_sets) ? column_sets[i] : (;)), metadata)
+                  for (i, metadata) in enumerate(frames)]
+    return StdVector(dataframes)
   end
 
-  function _add_empty_index!(builder, index_names, type_by_name)
+  function _add_empty_index!(columns::_Columns, index_names, type_by_name)
     for name in index_names
-      _add_series!(builder, name, true, get(type_by_name, name, 0), Int[])
+      _add_series!(columns, name, true, get(type_by_name, name, 0), Int[])
     end
-    return builder
+    return columns
   end
 
-  function _add_series!(builder, name, is_index, type_code, column)
-    if type_code == 0
-      LibPowsybl.add_string_series(builder, name, is_index, StdVector{StdString}(String.(column)))
+  function _add_series!(columns::_Columns, name, is_index, type_code, column)
+    # Typed comprehensions, so that even an empty column has the exact element type that
+    # create_dataframe checks for (String.(Int[]) would be a Vector{Union{}}).
+    converted = if type_code == 0
+      String[String(x) for x in column]
     elseif type_code == 1
-      LibPowsybl.add_double_series(builder, name, is_index, StdVector{Float64}(Float64.(column)))
+      Float64[Float64(x) for x in column]
     elseif type_code == 2
-      LibPowsybl.add_int_series(builder, name, is_index, StdVector{Cint}(Cint.(column)))
+      Cint[Cint(x) for x in column]
     elseif type_code == 3
-      LibPowsybl.add_bool_series(builder, name, is_index, StdVector{Cint}(Cint.(Bool.(column))))
+      Cint[Cint(Bool(x)) for x in column]
+    else
+      throw(ArgumentError("unsupported series type $type_code for column \"$name\""))
     end
-    return builder
+    push!(columns.values, converted)
+    push!(columns.names, name)
+    push!(columns.types, type_code)
+    push!(columns.is_index, is_index)
+    return columns
   end
 
   _column_pairs(columns::DataFrame) = [Symbol(name) => columns[!, name] for name in names(columns)]
@@ -531,9 +552,8 @@ module Network
   the elements; the other keyword columns are the values to set.
   """
   function update_elements(network::NetworkHandle, element_type::LibPowsybl.ElementType; kwargs...)
-    builder = LibPowsybl.ElementDataframe()
-    _fill_builder!(builder, kwargs, LibPowsybl.get_network_elements_dataframe_metadata(element_type))
-    LibPowsybl.update_element(network.handle, builder, element_type, per_unit, nominal_apparent_power)
+    c_df = _create_c_dataframe(kwargs, LibPowsybl.get_network_elements_dataframe_metadata(element_type))
+    LibPowsybl.update_network_elements_with_series(network.handle, c_df, element_type, per_unit, nominal_apparent_power)
     return nothing
   end
 
@@ -699,10 +719,9 @@ module Network
   may be left empty (`(;)`).
   """
   function create_elements(network::NetworkHandle, element_type::LibPowsybl.ElementType, column_sets::AbstractVector)
-    builder = LibPowsybl.ElementDataframe()
-    _fill_dataframes!(builder, LibPowsybl.get_network_elements_creation_dataframes_metadata(element_type),
-                      column_sets)
-    LibPowsybl.create_element(network.handle, builder, element_type)
+    c_dfs = _create_c_dataframes(LibPowsybl.get_network_elements_creation_dataframes_metadata(element_type),
+                                 column_sets)
+    LibPowsybl.create_element(network.handle, c_dfs, element_type)
     return nothing
   end
 
@@ -903,10 +922,9 @@ module Network
   sets, and a lone `DataFrame` may be passed instead of the vector.
   """
   function create_extensions(network::NetworkHandle, extension_name::String, column_sets::AbstractVector)
-    builder = LibPowsybl.ElementDataframe()
-    _fill_dataframes!(builder, LibPowsybl.get_network_extensions_creation_dataframes_metadata(extension_name),
-                      column_sets)
-    LibPowsybl.create_extensions(network.handle, builder, extension_name)
+    c_dfs = _create_c_dataframes(LibPowsybl.get_network_extensions_creation_dataframes_metadata(extension_name),
+                                 column_sets)
+    LibPowsybl.create_extensions(network.handle, c_dfs, extension_name)
     return nothing
   end
 
@@ -934,10 +952,8 @@ module Network
   update (empty for the default table).
   """
   function update_extensions(network::NetworkHandle, extension_name::String; table_name::String = "", kwargs...)
-    builder = LibPowsybl.ElementDataframe()
-    _fill_builder!(builder, kwargs,
-                   LibPowsybl.get_network_extensions_dataframe_metadata(extension_name, table_name))
-    LibPowsybl.update_extension(network.handle, builder, extension_name, table_name)
+    c_df = _create_c_dataframe(kwargs, LibPowsybl.get_network_extensions_dataframe_metadata(extension_name, table_name))
+    LibPowsybl.update_extensions(network.handle, extension_name, table_name, c_df)
     return nothing
   end
 
