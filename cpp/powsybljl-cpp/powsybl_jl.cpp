@@ -10,12 +10,16 @@
 #include <memory>
 #include <iostream>
 #include <thread>
+#include <vector>
 
 #include "jlcxx/jlcxx.hpp"
+#include "jlcxx/stl.hpp"
 #include "powsybl-cpp.h"
+#include "dataframe_jl.h"
 
 // Necessary to compile to map struct with no constructor ?
 template <> struct jlcxx::IsMirroredType<series> : std::false_type {};
+template <> struct jlcxx::IsMirroredType<dataframe> : std::false_type {};
 template <> struct jlcxx::IsMirroredType<network_metadata> : std::false_type {};
 template <> struct jlcxx::IsMirroredType<loadflow_component_result> : std::false_type {};
 template <> struct jlcxx::IsMirroredType<slack_bus_result> : std::false_type {};
@@ -110,6 +114,7 @@ JLCXX_MODULE define_module_powsybl(jlcxx::Module& mod)
   mod.set_const("NON_LINEAR_SHUNT_COMPENSATOR_SECTION", element_type::NON_LINEAR_SHUNT_COMPENSATOR_SECTION);
   mod.set_const("LINEAR_SHUNT_COMPENSATOR_SECTION", element_type::LINEAR_SHUNT_COMPENSATOR_SECTION);
   mod.set_const("BOUNDARY_LINE", element_type::BOUNDARY_LINE);
+  mod.set_const("BOUNDARY_LINE_GENERATION", element_type::BOUNDARY_LINE_GENERATION);
   mod.set_const("TIE_LINE", element_type::TIE_LINE);
   mod.set_const("LCC_CONVERTER_STATION", element_type::LCC_CONVERTER_STATION);
   mod.set_const("VSC_CONVERTER_STATION", element_type::VSC_CONVERTER_STATION);
@@ -132,6 +137,18 @@ JLCXX_MODULE define_module_powsybl(jlcxx::Module& mod)
   mod.set_const("BRANCH", element_type::BRANCH);
   mod.set_const("TERMINAL", element_type::TERMINAL);
   mod.set_const("SUB_NETWORK", element_type::SUB_NETWORK);
+  mod.set_const("GROUND", element_type::GROUND);
+  mod.set_const("SELECTED_OPERATIONAL_LIMITS", element_type::SELECTED_OPERATIONAL_LIMITS);
+  mod.set_const("AREA", element_type::AREA);
+  mod.set_const("AREA_VOLTAGE_LEVELS", element_type::AREA_VOLTAGE_LEVELS);
+  mod.set_const("AREA_BOUNDARIES", element_type::AREA_BOUNDARIES);
+  mod.set_const("INTERNAL_CONNECTION", element_type::INTERNAL_CONNECTION);
+  mod.set_const("PROPERTIES", element_type::PROPERTIES);
+  mod.set_const("DC_LINE", element_type::DC_LINE);
+  mod.set_const("DC_NODE", element_type::DC_NODE);
+  mod.set_const("DC_BUS", element_type::DC_BUS);
+  mod.set_const("DC_GROUND", element_type::DC_GROUND);
+  mod.set_const("VOLTAGE_SOURCE_CONVERTER", element_type::VOLTAGE_SOURCE_CONVERTER);
 
   mod.add_bits<filter_attributes_type>("FilterAttributes", jlcxx::julia_type("CppEnum"));
   mod.set_const("ALL_ATTRIBUTES", filter_attributes_type::ALL_ATTRIBUTES);
@@ -396,4 +413,67 @@ JLCXX_MODULE define_module_powsybl(jlcxx::Module& mod)
   mod.method("get_bus_breaker_view_elements", [] (pypowsybl::JavaHandle network, std::string voltageLevel) {
             return pypowsybl::getBusBreakerViewElements(network, voltageLevel);
     }, "Get the bus/breaker view elements of a voltage level");
+
+  // Single-call dataframe creation, mirroring pypowsybl's create_dataframe / create_element.
+  mod.add_type<dataframe>("Dataframe");
+
+  mod.method("create_dataframe", [] (jlcxx::ArrayRef<jl_value_t*> columnsValues, std::vector<std::string> const& columnsNames,
+                                     std::vector<int> const& columnsTypes, std::vector<int> const& isIndex) {
+            return ::createDataframe(columnsValues, columnsNames, columnsTypes, isIndex);
+    }, "Create a C dataframe from parallel arrays of column values, names, types and index flags");
+
+  mod.method("create_element", [] (pypowsybl::JavaHandle network, std::vector<std::shared_ptr<dataframe>> const& dataframes, element_type type) {
+            std::shared_ptr<dataframe_array> array = ::createDataframeArray(dataframes);
+            pypowsybl::createElement(network, array.get(), type);
+    }, "Create network elements of a given type from C dataframes");
+
+  mod.method("update_network_elements_with_series", [] (pypowsybl::JavaHandle network, std::shared_ptr<dataframe> df, element_type type,
+                                                        bool perUnit, double nominalApparentPower) {
+            pypowsybl::updateNetworkElementsWithSeries(network, df.get(), type, perUnit, nominalApparentPower);
+    }, "Update network elements of a given type from a C dataframe");
+
+  mod.method("create_extensions", [] (pypowsybl::JavaHandle network, std::vector<std::shared_ptr<dataframe>> const& dataframes, std::string name) {
+            std::shared_ptr<dataframe_array> array = ::createDataframeArray(dataframes);
+            pypowsybl::createExtensions(network, array.get(), name);
+    }, "Create extensions of a given name from C dataframes");
+
+  mod.method("update_extensions", [] (pypowsybl::JavaHandle network, std::string name, std::string tableName, std::shared_ptr<dataframe> df) {
+            pypowsybl::updateNetworkElementsExtensionsWithSeries(network, name, tableName, df.get());
+    }, "Update extensions of a given name from a C dataframe");
+
+  // Dataframe schema metadata, mirroring pypowsybl's SeriesMetadata binding: each schema is
+  // fetched from Java in a single call and the fields are then read from the C++ objects.
+  // Types follow the series type codes: 0 = string, 1 = double, 2 = int, 3 = boolean.
+  mod.add_type<pypowsybl::SeriesMetadata>("SeriesMetadata")
+        .method("name", [] (const pypowsybl::SeriesMetadata& m) { return m.name(); })
+        .method("type", &pypowsybl::SeriesMetadata::type)
+        .method("is_index", &pypowsybl::SeriesMetadata::isIndex)
+        .method("is_modifiable", &pypowsybl::SeriesMetadata::isModifiable)
+        .method("is_default", &pypowsybl::SeriesMetadata::isDefault);
+
+  mod.method("get_network_elements_dataframe_metadata", [] (element_type type) {
+            return pypowsybl::getNetworkDataframeMetadata(type);
+    }, "Get the update/read dataframe metadata of an element type");
+
+  mod.method("get_network_elements_creation_dataframes_metadata", [] (element_type type) {
+            return pypowsybl::getNetworkElementCreationDataframesMetadata(type);
+    }, "Get the creation dataframes metadata of an element type, one entry per dataframe");
+
+  mod.method("get_network_extensions_dataframe_metadata", [] (std::string name, std::string tableName) {
+            return pypowsybl::getNetworkExtensionsDataframeMetadata(name, tableName);
+    }, "Get the update dataframe metadata of an extension table");
+
+  mod.method("get_network_extensions_creation_dataframes_metadata", [] (std::string name) {
+            return pypowsybl::getNetworkExtensionsCreationDataframesMetadata(name);
+    }, "Get the creation dataframes metadata of an extension, one entry per dataframe");
+
+  // Extension removal and information
+  mod.method("remove_extensions", [] (pypowsybl::JavaHandle network, std::string name, std::vector<std::string> const& ids) {
+            pypowsybl::removeExtensions(network, name, ids);
+    }, "Remove the extensions of a given name from the elements with the given ids");
+
+  mod.method("get_extensions_information", [] () {
+            return pypowsybl::getExtensionsInformation();
+    }, "Get a dataframe describing all the available extensions");
+
 }
