@@ -31,13 +31,17 @@ end
   network = Powsybl.Network.load("simple-eu.xiidm")
   @test network.name == "simple-eu"
 
-  Powsybl.Network.save(network, "simple-eu.mat", "MATPOWER")
-  network_matpower = Powsybl.Network.load("simple-eu.mat")
-  @test network_matpower.name == "simple-eu"
+  mktempdir() do tmpdir
+    mat_path = joinpath(tmpdir, "simple-eu.mat")
+    Powsybl.Network.save(network, mat_path, "MATPOWER")
+    network_matpower = Powsybl.Network.load(mat_path)
+    @test network_matpower.name == "simple-eu"
 
-  Powsybl.Network.save(network, "simple-eu.zip", "CGMES")
-  network_cgmes = Powsybl.Network.load("simple-eu.zip")
-  @test network_cgmes.name == "urn:uuid:simple-eu_N_EQUIPMENT_2024-09-25T12:47:58Z_1_1D__FM"
+    zip_path = joinpath(tmpdir, "simple-eu.zip")
+    Powsybl.Network.save(network, zip_path, "CGMES")
+    network_cgmes = Powsybl.Network.load(zip_path)
+    @test network_cgmes.name == "urn:uuid:simple-eu_N_EQUIPMENT_2024-09-25T12:47:58Z_1_1D__FM"
+  end
 end
 
 @testset "Test load flow parameters" begin
