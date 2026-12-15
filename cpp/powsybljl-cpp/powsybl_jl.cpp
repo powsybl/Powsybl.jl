@@ -497,7 +497,7 @@ JLCXX_MODULE define_module_powsybl(jlcxx::Module& mod)
     }, "Remove the extensions of a given name from the elements with the given ids");
 
   mod.method("get_extensions_information", [] () {
-            return pypowsybl::getExtensionsInformation();
+            return std::unique_ptr<pypowsybl::SeriesArray>(pypowsybl::getExtensionsInformation());
     }, "Get a dataframe describing all the available extensions");
 
 }

@@ -903,7 +903,7 @@ module Network
   """
   function get_extensions_information()
     series_array = LibPowsybl.get_extensions_information()
-    return create_dataframe_from_series_array(series_array[])
+    return create_dataframe_from_series_array(series_array)
   end
 
   """
