@@ -272,3 +272,22 @@ end
   @test lines[:, "r"] == ref_r
   @test buses[:, "connected_component"] == ref_cc
 end
+
+@testset "Test JavaHandle finalization from tasks" begin
+  @noinline function make_and_drop()
+    for _ in 1:5
+      Powsybl.Network.create_ieee9()
+    end
+    return nothing
+  end
+
+  make_and_drop()
+  wait(@async GC.gc(true))
+
+  make_and_drop()
+  wait(Threads.@spawn GC.gc(true))
+
+  # Isolate remains healthy after off-thread handle reaping
+  network = Powsybl.Network.create_ieee9()
+  @test size(Powsybl.Network.get_buses(network), 1) == 9
+end
