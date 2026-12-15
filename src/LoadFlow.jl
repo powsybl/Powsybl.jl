@@ -146,7 +146,11 @@ module LoadFlow
   """
   function run_ac(network::Network.NetworkHandle, parameters::LoadFlowParameters, provider::String = "")
       load_flow_c_result = LibPowsybl.run_load_flow(network.handle, load_flow_parameters_to_c_struct(parameters), false, provider)
-      return load_flow_results_to_dataframe(load_flow_c_result)
+      try
+          return GC.@preserve load_flow_c_result load_flow_results_to_dataframe(LibPowsybl.as_array(load_flow_c_result[]))
+      finally
+          LibPowsybl.release_load_flow_results(load_flow_c_result)
+      end
   end
 
   """
@@ -156,7 +160,11 @@ module LoadFlow
   """
   function run_dc(network::Network.NetworkHandle, parameters::LoadFlowParameters, provider::String = "")
       load_flow_c_result = LibPowsybl.run_load_flow(network.handle, load_flow_parameters_to_c_struct(parameters), true, provider)
-      return load_flow_results_to_dataframe(load_flow_c_result)
+      try
+          return GC.@preserve load_flow_c_result load_flow_results_to_dataframe(LibPowsybl.as_array(load_flow_c_result[]))
+      finally
+          LibPowsybl.release_load_flow_results(load_flow_c_result)
+      end
   end
 
   function get_provider_parameters(provider::String = "")

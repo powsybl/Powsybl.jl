@@ -207,12 +207,18 @@ JLCXX_MODULE define_module_powsybl(jlcxx::Module& mod)
           return powsybl_array_to_julia(&seriesArray);
       });
 
+  mod.method("release_series_array", [](std::unique_ptr<pypowsybl::SeriesArray>& ptr) {
+      ptr.reset();
+  }, "Explicitly release a SeriesArray smart pointer");
+
   mod.method("create_network_elements_series_array", [] (pypowsybl::JavaHandle handle, element_type type, std::vector<std::string> const& attributes, filter_attributes_type filter_attributes, bool nominal_apparent_power, double per_unit) {
-      return pypowsybl::createNetworkElementsSeriesArray(handle, type, filter_attributes, attributes, nullptr, nominal_apparent_power, per_unit);
+      return std::unique_ptr<pypowsybl::SeriesArray>(
+          pypowsybl::createNetworkElementsSeriesArray(handle, type, filter_attributes, attributes, nullptr, nominal_apparent_power, per_unit));
       }, "Create a network elements series array for a given element type");
 
   mod.method("create_network_elements_extension_series_array", [] (pypowsybl::JavaHandle handle, std::string const& extension_name, std::string const& table_name) {
-        return pypowsybl::createNetworkElementsExtensionSeriesArray(handle, extension_name, table_name);
+        return std::unique_ptr<pypowsybl::SeriesArray>(
+            pypowsybl::createNetworkElementsExtensionSeriesArray(handle, extension_name, table_name));
         }, "Create a network elements extensions series array for a given extension name");
 
   mod.method("get_extensions_names", [] () {
@@ -302,6 +308,15 @@ JLCXX_MODULE define_module_powsybl(jlcxx::Module& mod)
     .method_readwrite("provider_parameters_keys", &pypowsybl::LoadFlowParameters::provider_parameters_keys)
     .method_readwrite("provider_parameters_values", &pypowsybl::LoadFlowParameters::provider_parameters_values);
 
+  mod.add_type<pypowsybl::LoadFlowComponentResultArray>("LoadFlowComponentResultArray")
+      .method("as_array", [](pypowsybl::LoadFlowComponentResultArray& results) {
+          return powsybl_array_to_julia(&results);
+      });
+
+  mod.method("release_load_flow_results", [](std::unique_ptr<pypowsybl::LoadFlowComponentResultArray>& ptr) {
+      ptr.reset();
+  }, "Explicitly release a LoadFlowComponentResultArray smart pointer");
+
   mod.method("default_loadflow_parameters", [] () {
                 std::shared_ptr<pypowsybl::LoadFlowParameters> parameters(pypowsybl::createLoadFlowParameters());
                 return *parameters;
@@ -310,12 +325,13 @@ JLCXX_MODULE define_module_powsybl(jlcxx::Module& mod)
   mod.method("run_load_flow", [] (const pypowsybl::JavaHandle& network, const pypowsybl::LoadFlowParameters& parameters, bool dc, const std::string& provider) {
                 pypowsybl::LoadFlowParameters dcParameters = parameters;
                 dcParameters.dc = dc;
-                pypowsybl::LoadFlowComponentResultArray* results = pypowsybl::runLoadFlow(network, dcParameters, provider, nullptr);
-                return powsybl_array_to_julia(results);
-      }, "Run and AC load flow");
+                return std::unique_ptr<pypowsybl::LoadFlowComponentResultArray>(
+                    pypowsybl::runLoadFlow(network, dcParameters, provider, nullptr));
+      }, "Run an AC or DC load flow");
 
   mod.method("create_loadflow_provider_parameters_series_array", [] (const std::string& provider) {
-            return pypowsybl::createLoadFlowProviderParametersSeriesArray(provider);
+            return std::unique_ptr<pypowsybl::SeriesArray>(
+                pypowsybl::createLoadFlowProviderParametersSeriesArray(provider));
     }, "Create a parameters series array for a given loadflow provider");
 
   // Import / export format metadata
@@ -323,11 +339,13 @@ JLCXX_MODULE define_module_powsybl(jlcxx::Module& mod)
              "Get the file extensions supported for network import");
 
   mod.method("create_importer_parameters_series_array", [] (const std::string& format) {
-            return pypowsybl::createImporterParametersSeriesArray(format);
+            return std::unique_ptr<pypowsybl::SeriesArray>(
+                pypowsybl::createImporterParametersSeriesArray(format));
     }, "Create a parameters series array for a given import format");
 
   mod.method("create_exporter_parameters_series_array", [] (const std::string& format) {
-            return pypowsybl::createExporterParametersSeriesArray(format);
+            return std::unique_ptr<pypowsybl::SeriesArray>(
+                pypowsybl::createExporterParametersSeriesArray(format));
     }, "Create a parameters series array for a given export format");
 
   // Variant management
@@ -374,26 +392,32 @@ JLCXX_MODULE define_module_powsybl(jlcxx::Module& mod)
 
   // Node/breaker and bus/breaker topology views
   mod.method("get_node_breaker_view_nodes", [] (pypowsybl::JavaHandle network, std::string voltageLevel) {
-            return pypowsybl::getNodeBreakerViewNodes(network, voltageLevel);
+            return std::unique_ptr<pypowsybl::SeriesArray>(
+                pypowsybl::getNodeBreakerViewNodes(network, voltageLevel));
     }, "Get the node/breaker view nodes of a voltage level");
 
   mod.method("get_node_breaker_view_switches", [] (pypowsybl::JavaHandle network, std::string voltageLevel) {
-            return pypowsybl::getNodeBreakerViewSwitches(network, voltageLevel);
+            return std::unique_ptr<pypowsybl::SeriesArray>(
+                pypowsybl::getNodeBreakerViewSwitches(network, voltageLevel));
     }, "Get the node/breaker view switches of a voltage level");
 
   mod.method("get_node_breaker_view_internal_connections", [] (pypowsybl::JavaHandle network, std::string voltageLevel) {
-            return pypowsybl::getNodeBreakerViewInternalConnections(network, voltageLevel);
+            return std::unique_ptr<pypowsybl::SeriesArray>(
+                pypowsybl::getNodeBreakerViewInternalConnections(network, voltageLevel));
     }, "Get the node/breaker view internal connections of a voltage level");
 
   mod.method("get_bus_breaker_view_buses", [] (pypowsybl::JavaHandle network, std::string voltageLevel) {
-            return pypowsybl::getBusBreakerViewBuses(network, voltageLevel);
+            return std::unique_ptr<pypowsybl::SeriesArray>(
+                pypowsybl::getBusBreakerViewBuses(network, voltageLevel));
     }, "Get the bus/breaker view buses of a voltage level");
 
   mod.method("get_bus_breaker_view_switches", [] (pypowsybl::JavaHandle network, std::string voltageLevel) {
-            return pypowsybl::getBusBreakerViewSwitches(network, voltageLevel);
+            return std::unique_ptr<pypowsybl::SeriesArray>(
+                pypowsybl::getBusBreakerViewSwitches(network, voltageLevel));
     }, "Get the bus/breaker view switches of a voltage level");
 
   mod.method("get_bus_breaker_view_elements", [] (pypowsybl::JavaHandle network, std::string voltageLevel) {
-            return pypowsybl::getBusBreakerViewElements(network, voltageLevel);
+            return std::unique_ptr<pypowsybl::SeriesArray>(
+                pypowsybl::getBusBreakerViewElements(network, voltageLevel));
     }, "Get the bus/breaker view elements of a voltage level");
 }

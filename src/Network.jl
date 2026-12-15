@@ -53,7 +53,7 @@ module Network
       throw("parameters \"all_attributes\" and \"attributes\" are mutually exclusive")
     end
     series_array = LibPowsybl.create_network_elements_series_array(network.handle, type, StdVector{StdString}(attributes), filter_attributes, per_unit, nominal_apparent_power)
-    return create_dataframe_from_series_array(series_array[])
+    return create_dataframe_from_series_array(series_array)
   end
 
   function get_buses(network::NetworkHandle, all_attributes::Bool = false, attributes::Vector{String} = Vector{String}())
@@ -193,10 +193,18 @@ module Network
 
   function get_extensions(network::NetworkHandle, extension_name::String, table_name::String = "")
     series_array = LibPowsybl.create_network_elements_extension_series_array(network.handle, extension_name, table_name)
-    return create_dataframe_from_series_array(series_array[])
+    return create_dataframe_from_series_array(series_array)
   end
 
-  function create_dataframe_from_series_array(array::LibPowsybl.SeriesArray)
+  function create_dataframe_from_series_array(series_array::CxxWrap.CxxWrapCore.SmartPointer{LibPowsybl.SeriesArray})
+    try
+      return GC.@preserve series_array create_dataframe_from_series_array(series_array[])
+    finally
+      LibPowsybl.release_series_array(series_array)
+    end
+  end
+
+  function create_dataframe_from_series_array(array::Union{LibPowsybl.SeriesArray, CxxWrap.CxxWrapCore.CxxRef{LibPowsybl.SeriesArray}})
     myArray = LibPowsybl.as_array(array)
     df = DataFrame()
     for serie in myArray
@@ -206,9 +214,9 @@ module Network
         # To avoid getting CxxWrap StdString type in the dataframe
         data = [String(cxx_str_elem) for cxx_str_elem in LibPowsybl.as_string_array(serie)]
       elseif type == 1
-        data = LibPowsybl.as_double_array(serie)
+        data = copy(LibPowsybl.as_double_array(serie))
       elseif type == 2
-        data = LibPowsybl.as_int_array(serie)
+        data = copy(LibPowsybl.as_int_array(serie))
       elseif type == 3
         # To avoid getting CxxWrap CxxBool type in the dataframe
         data = [Bool(cxx_bool_elem) for cxx_bool_elem in LibPowsybl.as_bool_array(serie)]
@@ -257,7 +265,7 @@ module Network
   """
   function get_import_parameters(format::String)
     series_array = LibPowsybl.create_importer_parameters_series_array(format)
-    return create_dataframe_from_series_array(series_array[])
+    return create_dataframe_from_series_array(series_array)
   end
 
   """
@@ -268,7 +276,7 @@ module Network
   """
   function get_export_parameters(format::String)
     series_array = LibPowsybl.create_exporter_parameters_series_array(format)
-    return create_dataframe_from_series_array(series_array[])
+    return create_dataframe_from_series_array(series_array)
   end
 
   # ---------------------------------------------------------------------------
@@ -416,7 +424,7 @@ module Network
   """
   function get_node_breaker_view_nodes(network::NetworkHandle, voltage_level_id::String)
     series_array = LibPowsybl.get_node_breaker_view_nodes(network.handle, voltage_level_id)
-    return create_dataframe_from_series_array(series_array[])
+    return create_dataframe_from_series_array(series_array)
   end
 
   """
@@ -426,7 +434,7 @@ module Network
   """
   function get_node_breaker_view_switches(network::NetworkHandle, voltage_level_id::String)
     series_array = LibPowsybl.get_node_breaker_view_switches(network.handle, voltage_level_id)
-    return create_dataframe_from_series_array(series_array[])
+    return create_dataframe_from_series_array(series_array)
   end
 
   """
@@ -436,7 +444,7 @@ module Network
   """
   function get_node_breaker_view_internal_connections(network::NetworkHandle, voltage_level_id::String)
     series_array = LibPowsybl.get_node_breaker_view_internal_connections(network.handle, voltage_level_id)
-    return create_dataframe_from_series_array(series_array[])
+    return create_dataframe_from_series_array(series_array)
   end
 
   """
@@ -446,7 +454,7 @@ module Network
   """
   function get_bus_breaker_view_buses(network::NetworkHandle, voltage_level_id::String)
     series_array = LibPowsybl.get_bus_breaker_view_buses(network.handle, voltage_level_id)
-    return create_dataframe_from_series_array(series_array[])
+    return create_dataframe_from_series_array(series_array)
   end
 
   """
@@ -456,7 +464,7 @@ module Network
   """
   function get_bus_breaker_view_switches(network::NetworkHandle, voltage_level_id::String)
     series_array = LibPowsybl.get_bus_breaker_view_switches(network.handle, voltage_level_id)
-    return create_dataframe_from_series_array(series_array[])
+    return create_dataframe_from_series_array(series_array)
   end
 
   """
@@ -466,7 +474,7 @@ module Network
   """
   function get_bus_breaker_view_elements(network::NetworkHandle, voltage_level_id::String)
     series_array = LibPowsybl.get_bus_breaker_view_elements(network.handle, voltage_level_id)
-    return create_dataframe_from_series_array(series_array[])
+    return create_dataframe_from_series_array(series_array)
   end
 
   include("NetworkCreationUtils.jl")

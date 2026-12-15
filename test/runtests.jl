@@ -247,3 +247,28 @@ end
     @test Powsybl.Network.update_connectable_status(network, load_id, true) isa Bool
   end
 end
+
+@testset "Test provider parameters and dataframe memory safety" begin
+  # Regression test: get_provider_parameters() passes the SeriesArray smart pointer directly
+  provider_params = Powsybl.LoadFlow.get_provider_parameters()
+  @test size(provider_params, 1) >= 1
+
+  # Numeric columns (Float64 via as_double_array, Int32 via as_int_array) must be
+  # Julia-owned copies rather than non-owning C++ ArrayRef views: once the underlying
+  # SeriesArray is released, subsequent allocations and GC must not corrupt held DataFrames.
+  network = Powsybl.Network.create_ieee14()
+  lines = Powsybl.Network.get_lines(network)
+  buses = Powsybl.Network.get_buses(network)
+  ref_r = copy(lines[:, "r"])
+  ref_cc = copy(buses[:, "connected_component"])
+
+  GC.gc(true)
+  for _ in 1:20
+    Powsybl.Network.get_lines(network)
+    Powsybl.Network.get_buses(network)
+  end
+  GC.gc(true)
+
+  @test lines[:, "r"] == ref_r
+  @test buses[:, "connected_component"] == ref_cc
+end
