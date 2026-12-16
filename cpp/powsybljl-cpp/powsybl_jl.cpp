@@ -5,11 +5,14 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/.
  * SPDX-License-Identifier: MPL-2.0
  */
-#include <string>
+#include <condition_variable>
 #include <functional>
-#include <memory>
 #include <iostream>
+#include <memory>
+#include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include "jlcxx/jlcxx.hpp"
 #include "powsybl-cpp.h"
@@ -19,6 +22,97 @@ template <> struct jlcxx::IsMirroredType<series> : std::false_type {};
 template <> struct jlcxx::IsMirroredType<network_metadata> : std::false_type {};
 template <> struct jlcxx::IsMirroredType<loadflow_component_result> : std::false_type {};
 template <> struct jlcxx::IsMirroredType<slack_bus_result> : std::false_type {};
+
+// Offloads pypowsybl::JavaHandle destruction onto a dedicated native OS thread.
+// On Unix, Julia Tasks execute on mmap-allocated stacks outside the pthread
+// stack bounds expected by GraalVM, so running ~JavaHandle() directly inside a
+// Julia GC finalizer can trigger a fatal GraalVM StackOverflowError.
+class JavaHandleReaper {
+public:
+  static JavaHandleReaper& instance() {
+    // Intentionally heap-allocated so static destruction on abnormal exit()
+    // cannot join worker_ under the Windows DllMain loader lock or destroy mutex_.
+    static JavaHandleReaper* reaper = new JavaHandleReaper();
+    return *reaper;
+  }
+
+  // Queue a dead JavaHandle for off-thread deletion, lazily starting the worker.
+  // Becomes a no-op once shutdown() has run (e.g. during post-atexit GC sweeps).
+  void enqueue(pypowsybl::JavaHandle* handle) {
+    if (!handle) {
+      return;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (closed_) {
+      return;
+    }
+    if (!worker_.joinable()) {
+      worker_ = std::thread(&JavaHandleReaper::run, this);
+    }
+    queue_.push_back(handle);
+    cv_.notify_one();
+  }
+
+  // Drain all queued handles and join the worker thread before isolate teardown.
+  // Idempotent and safe to call even if no handles were ever enqueued.
+  void shutdown() {
+    std::thread to_join;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (closed_) {
+        return;
+      }
+      closed_ = true;
+      to_join = std::move(worker_);
+    }
+    cv_.notify_one();
+    if (to_join.joinable()) {
+      to_join.join();
+    }
+  }
+
+private:
+  JavaHandleReaper() = default;
+
+  // Worker loop running on a native pthread stack: swaps batches out under the
+  // lock and deletes handles outside it, catching exceptions to avoid terminate().
+  void run() {
+    std::vector<pypowsybl::JavaHandle*> batch;
+    for (;;) {
+      {
+        std::unique_lock<std::mutex> lock(mutex_);
+        cv_.wait(lock, [this] { return closed_ || !queue_.empty(); });
+        if (queue_.empty()) {
+          return;
+        }
+        batch.swap(queue_);
+      }
+      for (pypowsybl::JavaHandle* handle : batch) {
+        try {
+          delete handle;
+        } catch (...) {
+        }
+      }
+      batch.clear();
+    }
+  }
+
+  std::mutex mutex_;
+  std::condition_variable cv_;
+  std::vector<pypowsybl::JavaHandle*> queue_;
+  std::thread worker_;
+  bool closed_ = false;
+};
+
+// Route CxxWrap's __delete finalizer for JavaHandle through JavaHandleReaper.
+namespace jlcxx {
+template <>
+struct Finalizer<pypowsybl::JavaHandle, SpecializedFinalizer> {
+  static void finalize(pypowsybl::JavaHandle* to_delete) {
+    JavaHandleReaper::instance().enqueue(to_delete);
+  }
+};
+}
 
 using StringStringMap = std::map<std::string, std::string>;
 
@@ -147,7 +241,10 @@ JLCXX_MODULE define_module_powsybl(jlcxx::Module& mod)
   mod.method("get_version_table", &pypowsybl::getVersionTable, "Get an ASCII table with all PowSybBl modules version");
   mod.method("set_java_library_path", &pypowsybl::setJavaLibraryPath, "Set java.library.path JVM property");
 
-  mod.method("close_powsybl", &pypowsybl::closePypowsybl, "Closes powsybl module");
+  mod.method("close_powsybl", []() {
+    JavaHandleReaper::instance().shutdown();
+    pypowsybl::closePypowsybl();
+  }, "Closes powsybl module");
 
   mod.method("set_config_read_internal", &pypowsybl::setConfigRead, "Set config read mode");
 
