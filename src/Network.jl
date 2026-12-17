@@ -567,7 +567,7 @@ module Network
   """
   function update_elements(network::NetworkHandle, element_type::LibPowsybl.ElementType; kwargs...)
     c_df = _create_c_dataframe(kwargs, LibPowsybl.get_network_elements_dataframe_metadata(element_type))
-    LibPowsybl.update_network_elements_with_series(network.handle, c_df, element_type, per_unit, nominal_apparent_power)
+    LibPowsybl.update_network_elements_with_series(network.handle, c_df, element_type, network.per_unit, network.nominal_apparent_power)
     return nothing
   end
 
